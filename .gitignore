@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Extracted models (user-generated)
+models/extracted/
+*.glb
+*.gltf
+*.dae
+*.fbx
+*.obj
+
+# IDE and OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Temporary files
+*.tmp
+*.temp
+

@@ -1,0 +1,14 @@
+{
+  "name": "glb-extractor",
+  "version": "1.0.0",
+  "description": "Extract individual models from GLB collections",
+  "main": "tools/extract_glb_models.js",
+  "scripts": {
+    "extract": "node tools/extract_glb_models.js"
+  },
+  "dependencies": {
+    "three": "^0.160.0"
+  },
+  "type": "module"
+}
+

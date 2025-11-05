@@ -1,0 +1,1134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GLB Model Extractor</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            margin-top: 0;
+        }
+        .input-group {
+            margin: 20px 0;
+        }
+        label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: bold;
+            color: #555;
+        }
+        input[type="file"] {
+            padding: 8px;
+            border: 2px dashed #ddd;
+            border-radius: 4px;
+            width: 100%;
+            box-sizing: border-box;
+        }
+        button {
+            background: #4CAF50;
+            color: white;
+            padding: 12px 24px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+            margin-top: 10px;
+        }
+        button:hover {
+            background: #45a049;
+        }
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+        .status {
+            margin-top: 20px;
+            padding: 10px;
+            border-radius: 4px;
+            display: none;
+        }
+        .status.info {
+            background: #e3f2fd;
+            color: #1976d2;
+            display: block;
+        }
+        .status.success {
+            background: #e8f5e9;
+            color: #2e7d32;
+            display: block;
+        }
+        .status.error {
+            background: #ffebee;
+            color: #c62828;
+            display: block;
+        }
+        .model-list {
+            margin-top: 20px;
+            max-height: 300px;
+            overflow-y: auto;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            padding: 10px;
+        }
+        .model-item {
+            padding: 5px;
+            border-bottom: 1px solid #eee;
+        }
+        .model-item:last-child {
+            border-bottom: none;
+        }
+        .console-output {
+            margin-top: 20px;
+            max-height: 400px;
+            overflow-y: auto;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            padding: 10px;
+            background: #1e1e1e;
+            color: #d4d4d4;
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+            line-height: 1.6;
+            display: none;
+        }
+        .console-output.active {
+            display: block;
+        }
+        .console-line {
+            padding: 2px 0;
+            word-wrap: break-word;
+        }
+        .console-line.info {
+            color: #9cdcfe;
+        }
+        .console-line.success {
+            color: #4ec9b0;
+        }
+        .console-line.error {
+            color: #f48771;
+        }
+        .console-line.header {
+            color: #569cd6;
+            font-weight: bold;
+            margin-top: 5px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>GLB Model Extractor</h1>
+        <p>Extract individual models from GLB collection files for Three.js</p>
+        
+        <div class="input-group">
+            <label for="glbFile">Select GLB Collection File:</label>
+            <input type="file" id="glbFile" accept=".glb" />
+        </div>
+        
+        <div class="input-group">
+            <label>
+                <input type="checkbox" id="cleanTopology" checked />
+                Clean mesh topology (merge duplicate vertices, remove degenerate faces)
+            </label>
+        </div>
+        
+        <div class="input-group" id="mergeThresholdGroup">
+            <label>
+                Vertex Merge Threshold (units):
+                <input type="number" id="mergeThreshold" value="0.0001" min="0.00001" step="0.00001" />
+                <small style="display: block; color: #666; margin-top: 4px;">Vertices closer than this distance will be merged</small>
+            </label>
+        </div>
+        
+        <div class="input-group">
+            <label>
+                <input type="checkbox" id="splitByIslands" />
+                Split by geometry islands (separate disconnected parts)
+            </label>
+        </div>
+        
+        <div class="input-group">
+            <label>
+                Name pattern to match (optional):
+                <input type="text" id="mergePattern" placeholder="e.g., tree, car, building" style="width: 100%; padding: 8px; margin-top: 4px; border: 1px solid #ddd; border-radius: 4px; box-sizing: border-box;" />
+                <small style="display: block; color: #666; margin-top: 4px;">Comma-separated list of patterns. Models containing any pattern will be merged by that pattern.</small>
+            </label>
+        </div>
+        
+        <div class="input-group">
+            <label>
+                <input type="checkbox" id="dryRun" />
+                Dry run (analyze only, no file export)
+            </label>
+        </div>
+        
+        <button id="extractBtn" onclick="extractModels()" disabled>Extract Models</button>
+        
+        <div id="status" class="status"></div>
+        <div id="modelList" class="model-list" style="display: none;"></div>
+        <div id="consoleOutput" class="console-output"></div>
+    </div>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+        import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js';
+        import { GLTFExporter } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/exporters/GLTFExporter.js';
+
+        let gltfData = null;
+        let gltfScene = null;
+
+        // Enable/disable merge threshold input based on topology cleaning
+        document.getElementById('cleanTopology').addEventListener('change', (e) => {
+            const mergeGroup = document.getElementById('mergeThresholdGroup');
+            mergeGroup.style.display = e.target.checked ? 'block' : 'none';
+        });
+        
+        // Enable extract button when file is selected
+        document.getElementById('glbFile').addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (file) {
+                document.getElementById('extractBtn').disabled = false;
+                showStatus('File selected: ' + file.name, 'info');
+            }
+        });
+
+        window.extractModels = async function() {
+            const fileInput = document.getElementById('glbFile');
+            const file = fileInput.files[0];
+            
+            if (!file) {
+                showStatus('Please select a GLB file first', 'error');
+                return;
+            }
+
+            const extractBtn = document.getElementById('extractBtn');
+            extractBtn.disabled = true;
+            
+            // Clear console
+            const consoleOutput = document.getElementById('consoleOutput');
+            consoleOutput.innerHTML = '';
+            consoleOutput.classList.add('active');
+            
+            logToConsole(`File selected: ${file.name} (${(file.size / 1024).toFixed(2)} KB)`, 'info');
+            showStatus('Loading GLB file...', 'info');
+
+            try {
+                // Load GLB file
+                const loader = new GLTFLoader();
+                const arrayBuffer = await file.arrayBuffer();
+                
+                gltfScene = await new Promise((resolve, reject) => {
+                    loader.parse(
+                        arrayBuffer,
+                        '',
+                        (gltf) => resolve(gltf),
+                        (error) => reject(error)
+                    );
+                });
+
+                gltfData = gltfScene;
+                logToConsole(`Scene loaded successfully`, 'success');
+                showStatus(`Loaded scene with ${gltfScene.scene.children.length} root children`, 'info');
+
+                // Extract models
+                await extractIndividualModels(gltfScene.scene);
+
+            } catch (error) {
+                console.error('Error:', error);
+                logToConsole(`Error: ${error.message}`, 'error');
+                showStatus('Error: ' + error.message, 'error');
+                extractBtn.disabled = false;
+            }
+        };
+
+        /**
+         * Split a mesh by its materials (if multiple materials/primitives)
+         */
+        function splitMeshByMaterials(mesh) {
+            const splitMeshes = [];
+            
+            if (!mesh.geometry) return [mesh];
+            
+            const geometry = mesh.geometry;
+            const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            
+            // Check if geometry has groups (multiple materials/primitives)
+            if (geometry.groups && geometry.groups.length > 1) {
+                // Split by geometry groups - each group represents a different material
+                geometry.groups.forEach((group, groupIndex) => {
+                    const materialIndex = group.materialIndex !== undefined ? group.materialIndex : groupIndex;
+                    const material = materials[materialIndex] || materials[0];
+                    
+                    // Extract vertices and indices for this group
+                    const positionAttr = geometry.attributes.position;
+                    const indexAttr = geometry.index;
+                    
+                    if (!indexAttr) {
+                        // Non-indexed geometry - can't split easily
+                        const clonedGeo = geometry.clone();
+                        const newMesh = new THREE.Mesh(clonedGeo, material);
+                        newMesh.name = `${mesh.name || 'mesh'}_group_${groupIndex + 1}`;
+                        newMesh.matrix.copy(mesh.matrix);
+                        newMesh.matrixWorld.copy(mesh.matrixWorld);
+                        splitMeshes.push(newMesh);
+                        return;
+                    }
+                    
+                    // Get indices for this group
+                    const groupStart = group.start;
+                    const groupCount = group.count;
+                    const groupIndices = [];
+                    const usedVertices = new Set();
+                    
+                    for (let i = groupStart; i < groupStart + groupCount; i++) {
+                        const idx = indexAttr.getX(i);
+                        groupIndices.push(idx);
+                        usedVertices.add(idx);
+                    }
+                    
+                    if (groupIndices.length === 0) return;
+                    
+                    // Create new geometry with only this group's data
+                    const vertexMap = new Map();
+                    const newVertices = [];
+                    const newIndices = [];
+                    const newNormals = [];
+                    const newUvs = [];
+                    
+                    // Remap vertices
+                    Array.from(usedVertices).sort((a, b) => a - b).forEach((oldIndex, newIndex) => {
+                        vertexMap.set(oldIndex, newIndex);
+                        newVertices.push(
+                            positionAttr.getX(oldIndex),
+                            positionAttr.getY(oldIndex),
+                            positionAttr.getZ(oldIndex)
+                        );
+                        
+                        if (geometry.attributes.normal) {
+                            newNormals.push(
+                                geometry.attributes.normal.getX(oldIndex),
+                                geometry.attributes.normal.getY(oldIndex),
+                                geometry.attributes.normal.getZ(oldIndex)
+                            );
+                        }
+                        
+                        if (geometry.attributes.uv) {
+                            newUvs.push(
+                                geometry.attributes.uv.getX(oldIndex),
+                                geometry.attributes.uv.getY(oldIndex)
+                            );
+                        }
+                    });
+                    
+                    // Remap indices for this group
+                    groupIndices.forEach(oldIdx => {
+                        newIndices.push(vertexMap.get(oldIdx));
+                    });
+                    
+                    // Create new geometry
+                    const newGeometry = new THREE.BufferGeometry();
+                    newGeometry.setAttribute('position', new THREE.Float32BufferAttribute(newVertices, 3));
+                    if (newNormals.length > 0) {
+                        newGeometry.setAttribute('normal', new THREE.Float32BufferAttribute(newNormals, 3));
+                    }
+                    if (newUvs.length > 0) {
+                        newGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(newUvs, 2));
+                    }
+                    newGeometry.setIndex(newIndices);
+                    newGeometry.computeBoundingSphere();
+                    
+                    // Create mesh
+                    const newMesh = new THREE.Mesh(newGeometry, material);
+                    newMesh.name = `${mesh.name || 'mesh'}_material_${groupIndex + 1}`;
+                    newMesh.matrix.copy(mesh.matrix);
+                    newMesh.matrixWorld.copy(mesh.matrixWorld);
+                    splitMeshes.push(newMesh);
+                });
+            } else if (materials.length > 1) {
+                // Multiple materials but no groups - duplicate geometry for each material
+                materials.forEach((material, index) => {
+                    const clonedGeo = geometry.clone();
+                    const newMesh = new THREE.Mesh(clonedGeo, material);
+                    newMesh.name = `${mesh.name || 'mesh'}_material_${index + 1}`;
+                    newMesh.matrix.copy(mesh.matrix);
+                    newMesh.matrixWorld.copy(mesh.matrixWorld);
+                    splitMeshes.push(newMesh);
+                });
+            } else {
+                // Single material, single group - return as is
+                splitMeshes.push(mesh);
+            }
+            
+            return splitMeshes;
+        }
+
+        /**
+         * Split mesh geometry into disconnected islands
+         * Uses connectivity analysis to find separate parts
+         * 
+         * IMPORTANT: This should be called AFTER topology cleaning,
+         * so that duplicate vertices are merged first. Otherwise,
+         * touching objects with duplicate vertices will be incorrectly
+         * detected as separate islands.
+         */
+        function splitMeshByIslands(mesh) {
+            if (!mesh.geometry || !mesh.geometry.attributes.position) {
+                return [mesh];
+            }
+            
+            const geometry = mesh.geometry;
+            const positionAttr = geometry.attributes.position;
+            const indexAttr = geometry.index;
+            
+            if (!indexAttr) {
+                // No indices, can't easily split
+                return [mesh];
+            }
+            
+            const vertices = [];
+            const indices = [];
+            
+            // Read vertices
+            for (let i = 0; i < positionAttr.count; i++) {
+                const x = positionAttr.getX(i);
+                const y = positionAttr.getY(i);
+                const z = positionAttr.getZ(i);
+                vertices.push(new THREE.Vector3(x, y, z));
+            }
+            
+            // Read indices
+            for (let i = 0; i < indexAttr.count; i += 3) {
+                indices.push([
+                    indexAttr.getX(i),
+                    indexAttr.getX(i + 1),
+                    indexAttr.getX(i + 2)
+                ]);
+            }
+            
+            // Build connectivity graph
+            const vertexToTriangles = new Map();
+            indices.forEach((tri, triIndex) => {
+                tri.forEach(vertexIndex => {
+                    if (!vertexToTriangles.has(vertexIndex)) {
+                        vertexToTriangles.set(vertexIndex, []);
+                    }
+                    vertexToTriangles.get(vertexIndex).push(triIndex);
+                });
+            });
+            
+            // Find connected components (islands)
+            const visited = new Set();
+            const islands = [];
+            
+            function findConnectedComponent(startVertex) {
+                const island = new Set();
+                const queue = [startVertex];
+                visited.add(startVertex);
+                
+                while (queue.length > 0) {
+                    const vertex = queue.shift();
+                    island.add(vertex);
+                    
+                    // Find all triangles connected to this vertex
+                    const triangles = vertexToTriangles.get(vertex) || [];
+                    triangles.forEach(triIndex => {
+                        const tri = indices[triIndex];
+                        tri.forEach(adjacentVertex => {
+                            if (!visited.has(adjacentVertex)) {
+                                visited.add(adjacentVertex);
+                                queue.push(adjacentVertex);
+                            }
+                        });
+                    });
+                }
+                
+                return island;
+            }
+            
+            // Find all islands
+            for (let i = 0; i < vertices.length; i++) {
+                if (!visited.has(i)) {
+                    const island = findConnectedComponent(i);
+                    islands.push(island);
+                }
+            }
+            
+            // If only one island, return original mesh
+            if (islands.length <= 1) {
+                return [mesh];
+            }
+            
+            // Create separate meshes for each island
+            const splitMeshes = [];
+            islands.forEach((island, islandIndex) => {
+                const islandVertices = new Set();
+                const islandTriangles = [];
+                
+                // Find all triangles that belong to this island
+                indices.forEach((tri) => {
+                    // Check if triangle vertices are all in this island
+                    let allInIsland = true;
+                    tri.forEach(v => {
+                        if (!island.has(v)) allInIsland = false;
+                    });
+                    
+                    if (allInIsland) {
+                        islandTriangles.push(tri);
+                        tri.forEach(v => islandVertices.add(v));
+                    }
+                });
+                
+                if (islandTriangles.length === 0) return;
+                
+                // Create new geometry for this island
+                const vertexMap = new Map();
+                const newVertices = [];
+                const newIndices = [];
+                
+                // Remap vertices
+                Array.from(islandVertices).sort((a, b) => a - b).forEach((oldIndex, newIndex) => {
+                    vertexMap.set(oldIndex, newIndex);
+                    const pos = vertices[oldIndex];
+                    newVertices.push(pos.x, pos.y, pos.z);
+                });
+                
+                // Remap indices
+                islandTriangles.forEach(tri => {
+                    newIndices.push(
+                        vertexMap.get(tri[0]),
+                        vertexMap.get(tri[1]),
+                        vertexMap.get(tri[2])
+                    );
+                });
+                
+                // Create geometry
+                const newGeometry = new THREE.BufferGeometry();
+                newGeometry.setAttribute('position', new THREE.Float32BufferAttribute(newVertices, 3));
+                
+                // Copy other attributes if they exist
+                if (geometry.attributes.normal) {
+                    const normalAttr = geometry.attributes.normal;
+                    const newNormals = [];
+                    Array.from(islandVertices).sort((a, b) => a - b).forEach(oldIndex => {
+                        newNormals.push(normalAttr.getX(oldIndex), normalAttr.getY(oldIndex), normalAttr.getZ(oldIndex));
+                    });
+                    newGeometry.setAttribute('normal', new THREE.Float32BufferAttribute(newNormals, 3));
+                }
+                
+                if (geometry.attributes.uv) {
+                    const uvAttr = geometry.attributes.uv;
+                    const newUvs = [];
+                    Array.from(islandVertices).sort((a, b) => a - b).forEach(oldIndex => {
+                        newUvs.push(uvAttr.getX(oldIndex), uvAttr.getY(oldIndex));
+                    });
+                    newGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(newUvs, 2));
+                }
+                
+                newGeometry.setIndex(newIndices);
+                newGeometry.computeBoundingSphere();
+                
+                // Create mesh
+                const newMesh = new THREE.Mesh(newGeometry, mesh.material);
+                newMesh.name = `${mesh.name || 'mesh'}_island_${islandIndex + 1}`;
+                newMesh.matrix.copy(mesh.matrix);
+                newMesh.matrixWorld.copy(mesh.matrixWorld);
+                splitMeshes.push(newMesh);
+            });
+            
+            return splitMeshes;
+        }
+
+        /**
+         * Clean mesh topology: merge duplicate vertices WITHIN the same mesh, remove degenerate faces
+         * This merges vertices that are within the threshold distance, ensuring proper connectivity
+         * before island detection. Only processes vertices within the same geometry/mesh.
+         * 
+         * @param {THREE.BufferGeometry} geometry - Geometry to clean
+         * @param {number} mergeThreshold - Distance threshold for merging vertices
+         * @returns {THREE.BufferGeometry} Cleaned geometry with merged vertices
+         */
+        function cleanMeshTopology(geometry, mergeThreshold = 0.0001) {
+            if (!geometry.attributes.position) {
+                return geometry;
+            }
+            
+            const positionAttr = geometry.attributes.position;
+            const indexAttr = geometry.index;
+            
+            // Convert to non-indexed if needed for easier processing
+            if (!indexAttr) {
+                // Create indexed geometry from non-indexed
+                const tempGeo = geometry.clone();
+                tempGeo.computeVertexNormals();
+                return tempGeo;
+            }
+            
+            // Read all vertices
+            const vertices = [];
+            
+            for (let i = 0; i < positionAttr.count; i++) {
+                vertices.push(new THREE.Vector3(
+                    positionAttr.getX(i),
+                    positionAttr.getY(i),
+                    positionAttr.getZ(i)
+                ));
+            }
+            
+            // Merge duplicate/close vertices
+            const mergedVertices = [];
+            const newVertexMap = new Map(); // old index -> new merged index
+            
+            // Build spatial hash for fast nearest neighbor lookup
+            const spatialHash = new Map();
+            const cellSize = mergeThreshold * 10; // Larger cells for spatial hash
+            
+            function getCellKey(v) {
+                const x = Math.floor(v.x / cellSize);
+                const y = Math.floor(v.y / cellSize);
+                const z = Math.floor(v.z / cellSize);
+                return `${x},${y},${z}`;
+            }
+            
+            // Group vertices by spatial cells
+            vertices.forEach((v, oldIndex) => {
+                const key = getCellKey(v);
+                if (!spatialHash.has(key)) {
+                    spatialHash.set(key, []);
+                }
+                spatialHash.get(key).push({ vertex: v, oldIndex });
+            });
+            
+            // Merge vertices within threshold
+            vertices.forEach((v, oldIndex) => {
+                // Check nearby cells
+                const cellKey = getCellKey(v);
+                let merged = false;
+                let mergedIndex = -1;
+                
+                // Check current cell and adjacent cells
+                for (let dx = -1; dx <= 1; dx++) {
+                    for (let dy = -1; dy <= 1; dy++) {
+                        for (let dz = -1; dz <= 1; dz++) {
+                            const checkKey = getCellKey(new THREE.Vector3(
+                                v.x + dx * cellSize,
+                                v.y + dy * cellSize,
+                                v.z + dz * cellSize
+                            ));
+                            
+                            const candidates = spatialHash.get(checkKey) || [];
+                            for (const candidate of candidates) {
+                                if (candidate.oldIndex >= oldIndex) continue; // Only check already processed vertices
+                                
+                                const distance = v.distanceTo(candidate.vertex);
+                                if (distance <= mergeThreshold) {
+                                    // Merge with existing vertex
+                                    mergedIndex = newVertexMap.get(candidate.oldIndex);
+                                    merged = true;
+                                    break;
+                                }
+                            }
+                            if (merged) break;
+                        }
+                        if (merged) break;
+                    }
+                    if (merged) break;
+                }
+                
+                if (merged && mergedIndex !== -1) {
+                    // Use existing merged vertex
+                    newVertexMap.set(oldIndex, mergedIndex);
+                } else {
+                    // Create new vertex
+                    const newIndex = mergedVertices.length;
+                    mergedVertices.push(v.clone());
+                    newVertexMap.set(oldIndex, newIndex);
+                }
+            });
+            
+            // Read indices and remap, filtering degenerate triangles
+            const newIndices = [];
+            
+            for (let i = 0; i < indexAttr.count; i += 3) {
+                const i0 = indexAttr.getX(i);
+                const i1 = indexAttr.getX(i + 1);
+                const i2 = indexAttr.getX(i + 2);
+                
+                const ni0 = newVertexMap.get(i0);
+                const ni1 = newVertexMap.get(i1);
+                const ni2 = newVertexMap.get(i2);
+                
+                // Skip degenerate triangles (all vertices same or collapsed)
+                if (ni0 === ni1 || ni1 === ni2 || ni2 === ni0) {
+                    continue;
+                }
+                
+                // Check triangle area (skip degenerate triangles)
+                const v0 = mergedVertices[ni0];
+                const v1 = mergedVertices[ni1];
+                const v2 = mergedVertices[ni2];
+                
+                const edge1 = new THREE.Vector3().subVectors(v1, v0);
+                const edge2 = new THREE.Vector3().subVectors(v2, v0);
+                const normal = new THREE.Vector3().crossVectors(edge1, edge2);
+                const area = normal.length() * 0.5;
+                
+                // Skip triangles with very small area (degenerate)
+                if (area < mergeThreshold * mergeThreshold) {
+                    continue;
+                }
+                
+                newIndices.push(ni0, ni1, ni2);
+            }
+            
+            // Create cleaned geometry
+            const cleanedGeometry = new THREE.BufferGeometry();
+            
+            // Create position array
+            const newPositions = [];
+            mergedVertices.forEach(v => {
+                newPositions.push(v.x, v.y, v.z);
+            });
+            cleanedGeometry.setAttribute('position', new THREE.Float32BufferAttribute(newPositions, 3));
+            
+            // Copy and remap normals if they exist
+            if (geometry.attributes.normal) {
+                const normalAttr = geometry.attributes.normal;
+                const newNormals = [];
+                
+                // Average normals for merged vertices
+                const normalAccumulator = new Map();
+                vertices.forEach((v, oldIndex) => {
+                    const newIndex = newVertexMap.get(oldIndex);
+                    if (!normalAccumulator.has(newIndex)) {
+                        normalAccumulator.set(newIndex, new THREE.Vector3());
+                    }
+                    const acc = normalAccumulator.get(newIndex);
+                    acc.add(new THREE.Vector3(
+                        normalAttr.getX(oldIndex),
+                        normalAttr.getY(oldIndex),
+                        normalAttr.getZ(oldIndex)
+                    ));
+                });
+                
+                mergedVertices.forEach((v, newIndex) => {
+                    const acc = normalAccumulator.get(newIndex) || new THREE.Vector3(0, 1, 0);
+                    acc.normalize();
+                    newNormals.push(acc.x, acc.y, acc.z);
+                });
+                
+                cleanedGeometry.setAttribute('normal', new THREE.Float32BufferAttribute(newNormals, 3));
+            } else {
+                cleanedGeometry.computeVertexNormals();
+            }
+            
+            // Copy and remap UVs if they exist
+            if (geometry.attributes.uv) {
+                const uvAttr = geometry.attributes.uv;
+                const newUvs = [];
+                
+                // Average UVs for merged vertices
+                const uvAccumulator = new Map();
+                const uvCount = new Map();
+                
+                vertices.forEach((v, oldIndex) => {
+                    const newIndex = newVertexMap.get(oldIndex);
+                    if (!uvAccumulator.has(newIndex)) {
+                        uvAccumulator.set(newIndex, new THREE.Vector2());
+                        uvCount.set(newIndex, 0);
+                    }
+                    const acc = uvAccumulator.get(newIndex);
+                    acc.add(new THREE.Vector2(uvAttr.getX(oldIndex), uvAttr.getY(oldIndex)));
+                    uvCount.set(newIndex, uvCount.get(newIndex) + 1);
+                });
+                
+                mergedVertices.forEach((v, newIndex) => {
+                    const acc = uvAccumulator.get(newIndex) || new THREE.Vector2(0, 0);
+                    const count = uvCount.get(newIndex) || 1;
+                    acc.divideScalar(count);
+                    newUvs.push(acc.x, acc.y);
+                });
+                
+                cleanedGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(newUvs, 2));
+            }
+            
+            // Set indices
+            cleanedGeometry.setIndex(newIndices);
+            cleanedGeometry.computeBoundingSphere();
+            
+            return cleanedGeometry;
+        }
+
+        /**
+         * Split a single mesh by geometry islands (keeps objects with multiple materials together)
+         * Processing order:
+         * 1. Clean topology first (merge duplicate vertices within same mesh)
+         * 2. Then split by islands (disconnected geometry parts)
+         */
+        function splitSingleMesh(mesh, splitByMaterials = false, splitByIslands = true, cleanTopology = false, mergeThreshold = 0.0001) {
+            let meshesToProcess = [mesh];
+            
+            // STEP 1: Clean topology FIRST - merge duplicate/close vertices within the same mesh
+            // This ensures objects that should be connected (touching surfaces) are properly merged
+            // and prevents false islands from duplicate vertices
+            if (cleanTopology && mesh.geometry) {
+                logToConsole(`  Cleaning topology for "${mesh.name || 'mesh'}"...`, 'info');
+                const cleanedGeo = cleanMeshTopology(mesh.geometry, mergeThreshold);
+                const cleanedMesh = new THREE.Mesh(cleanedGeo, mesh.material);
+                cleanedMesh.name = mesh.name;
+                cleanedMesh.matrix.copy(mesh.matrix);
+                cleanedMesh.matrixWorld.copy(mesh.matrixWorld);
+                meshesToProcess = [cleanedMesh];
+            }
+            
+            // Split by materials (disabled by default - we want to keep objects together)
+            if (splitByMaterials) {
+                const materialSplit = [];
+                meshesToProcess.forEach(m => {
+                    materialSplit.push(...splitMeshByMaterials(m));
+                });
+                meshesToProcess = materialSplit;
+            }
+            
+            // STEP 2: Split by islands AFTER topology cleaning
+            // This correctly identifies truly disconnected geometry parts
+            // (only works on cleaned geometry where duplicate vertices are merged)
+            if (splitByIslands) {
+                const islandSplit = [];
+                meshesToProcess.forEach(m => {
+                    islandSplit.push(...splitMeshByIslands(m));
+                });
+                meshesToProcess = islandSplit;
+            }
+            
+            return meshesToProcess;
+        }
+
+        /**
+         * Split all meshes in an object tree (not used anymore, kept for compatibility)
+         */
+        function splitMeshesInObject(object, splitByMaterials = true, splitByIslands = true, cleanTopology = false, mergeThreshold = 0.0001) {
+            const splitObjects = [];
+            
+            object.traverse((child) => {
+                if (child.type === 'Mesh') {
+                    const split = splitSingleMesh(child, splitByMaterials, splitByIslands, cleanTopology, mergeThreshold);
+                    split.forEach(splitMesh => {
+                        splitObjects.push(splitMesh);
+                    });
+                }
+            });
+            
+            return splitObjects;
+        }
+
+        async function extractIndividualModels(scene) {
+            const cleanTopology = document.getElementById('cleanTopology').checked;
+            const splitByIslands = document.getElementById('splitByIslands').checked;
+            const mergeThreshold = parseFloat(document.getElementById('mergeThreshold').value) || 0.0001;
+            const mergePatternInput = document.getElementById('mergePattern').value.trim();
+            const mergePatterns = mergePatternInput ? mergePatternInput.split(',').map(p => p.trim().toLowerCase()).filter(p => p.length > 0) : [];
+            const dryRun = document.getElementById('dryRun').checked;
+            
+            showStatus('Analyzing scene structure...', 'info');
+            logToConsole('=== Starting Model Extraction ===', 'header');
+            if (dryRun) {
+                logToConsole('DRY RUN MODE: No files will be exported', 'header');
+            }
+            logToConsole(`Scene has ${scene.children.length} root children`, 'info');
+            logToConsole('Extraction mode: Individual meshes', 'info');
+            
+            if (cleanTopology) {
+                logToConsole(`Topology cleaning: ENABLED (merge threshold: ${mergeThreshold})`, 'info');
+            } else {
+                logToConsole('Topology cleaning: DISABLED', 'info');
+            }
+            
+            if (splitByIslands) {
+                logToConsole('Island splitting: ENABLED (will separate disconnected parts)', 'info');
+            } else {
+                logToConsole('Island splitting: DISABLED (all islands stay together)', 'info');
+            }
+            
+            if (mergePatterns.length > 0) {
+                logToConsole(`Merge by name: ENABLED (patterns: ${mergePatterns.map(p => `"${p}"`).join(', ')})`, 'info');
+            } else {
+                logToConsole('Merge by name: DISABLED', 'info');
+            }
+
+            const models = [];
+            
+            logToConsole('Extracting each mesh individually...', 'info');
+            
+            scene.traverse((object) => {
+                if (object.type === 'Mesh') {
+                    const meshName = object.name || `mesh_${models.length + 1}`;
+                    
+                    // Clean topology (if enabled) and optionally split by islands
+                    // Note: Topology cleaning ensures shared vertices within threshold
+                    const split = splitSingleMesh(object, false, splitByIslands, cleanTopology, mergeThreshold);
+                    split.forEach((splitMesh, index) => {
+                        const modelName = split.length > 1 ? `${meshName}_part_${index + 1}` : meshName;
+                        const cleanupNote = cleanTopology ? ' (topology cleaned)' : '';
+                        const splitNote = split.length > 1 ? ` (split from "${meshName}")` : '';
+                        logToConsole(`  Mesh ${models.length + 1}: "${modelName}"${splitNote}${cleanupNote}`, 'info');
+                        
+                        const meshClone = splitMesh.clone(true);
+                        models.push({
+                            name: modelName,
+                            root: meshClone
+                        });
+                    });
+                }
+            });
+            
+            logToConsole(`Found ${models.length} meshes to extract`, 'info');
+
+            // Group models by name pattern if patterns are provided
+            let modelsToExport = models;
+            if (mergePatterns.length > 0) {
+                logToConsole('=== Grouping Models by Name Pattern ===', 'header');
+                const grouped = groupModelsByName(models, mergePatterns);
+                modelsToExport = grouped;
+                logToConsole(`Grouped ${models.length} meshes into ${grouped.length} merged models`, 'info');
+            }
+
+            logToConsole('=== Extraction Summary ===', 'header');
+            logToConsole(`Total models to extract: ${modelsToExport.length}`, 'info');
+            modelsToExport.forEach((model, index) => {
+                if (model.models && model.models.length > 1) {
+                    logToConsole(`  ${index + 1}. ${model.name} (merged from ${model.models.length} meshes)`, 'info');
+                    model.models.forEach(m => {
+                        logToConsole(`      - ${m.name}`, 'info');
+                    });
+                } else {
+                    logToConsole(`  ${index + 1}. ${model.name}`, 'info');
+                }
+            });
+            logToConsole('========================', 'header');
+
+            if (dryRun) {
+                showStatus(`Dry run complete: Found ${modelsToExport.length} models (no files exported)`, 'info');
+            } else {
+                showStatus(`Found ${modelsToExport.length} models. Starting export...`, 'info');
+            }
+
+            // Export each model (skip if dry run)
+            const exporter = new GLTFExporter();
+            const modelList = document.getElementById('modelList');
+            modelList.innerHTML = '';
+            modelList.style.display = 'block';
+
+            for (let i = 0; i < modelsToExport.length; i++) {
+                const model = modelsToExport[i];
+                const progress = `[${i + 1}/${modelsToExport.length}]`;
+                
+                if (dryRun) {
+                    logToConsole(`${progress} Would export: ${model.name}`, 'info');
+                    if (model.models && model.models.length > 1) {
+                        logToConsole(`  → Merged from ${model.models.length} meshes`, 'info');
+                    }
+                    
+                    // Add to model list
+                    const item = document.createElement('div');
+                    item.className = 'model-item';
+                    item.textContent = `${model.name}.glb (dry run)`;
+                    modelList.appendChild(item);
+                    continue;
+                }
+                
+                logToConsole(`${progress} Exporting: ${model.name}...`, 'info');
+                showStatus(`${progress} Exporting: ${model.name}...`, 'info');
+
+                // Clone the model for export
+                let modelScene;
+                if (model.models && model.models.length > 1) {
+                    // Merge multiple models into one scene
+                    modelScene = new THREE.Scene();
+                    model.models.forEach(m => {
+                        const clone = m.root.clone(true);
+                        modelScene.add(clone);
+                    });
+                    modelScene.name = model.name;
+                } else {
+                    modelScene = model.root.clone(true);
+                }
+                
+                const startTime = performance.now();
+
+                // Export as GLB
+                const glb = await new Promise((resolve, reject) => {
+                    exporter.parse(
+                        modelScene,
+                        (result) => {
+                            const exportTime = ((performance.now() - startTime) / 1000).toFixed(2);
+                            logToConsole(`  ✓ Export completed in ${exportTime}s`, 'success');
+                            
+                            if (result instanceof ArrayBuffer) {
+                                const sizeKB = (result.byteLength / 1024).toFixed(2);
+                                logToConsole(`  ✓ GLB size: ${sizeKB} KB`, 'success');
+                                resolve(result);
+                            } else {
+                                // Convert to binary if needed
+                                const json = JSON.stringify(result);
+                                const encoder = new TextEncoder();
+                                const buffer = encoder.encode(json).buffer;
+                                const sizeKB = (buffer.byteLength / 1024).toFixed(2);
+                                logToConsole(`  ✓ GLB size: ${sizeKB} KB`, 'success');
+                                resolve(buffer);
+                            }
+                        },
+                        (error) => {
+                            logToConsole(`  ✗ Export failed: ${error.message}`, 'error');
+                            reject(error);
+                        },
+                        {
+                            binary: true,
+                            includeCustomExtensions: true
+                        }
+                    );
+                });
+
+                // Download the file
+                const blob = new Blob([glb], { type: 'model/gltf-binary' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `${sanitizeFileName(model.name)}.glb`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+
+                logToConsole(`  ✓ File downloaded: ${sanitizeFileName(model.name)}.glb`, 'success');
+
+                // Add to model list
+                const item = document.createElement('div');
+                item.className = 'model-item';
+                item.textContent = `${model.name}.glb`;
+                modelList.appendChild(item);
+            }
+
+            logToConsole('=== Extraction Complete ===', 'header');
+            if (dryRun) {
+                logToConsole(`Dry run complete: ${modelsToExport.length} models analyzed (no files exported)`, 'success');
+                showStatus(`Dry run complete: Found ${modelsToExport.length} models (no files exported)`, 'success');
+            } else {
+                logToConsole(`Successfully extracted ${modelsToExport.length} models!`, 'success');
+                showStatus(`Successfully extracted ${modelsToExport.length} models! Check downloads folder.`, 'success');
+            }
+            logToConsole('==========================', 'header');
+
+            document.getElementById('extractBtn').disabled = false;
+        }
+        
+        /**
+         * Group models by name patterns - models containing any pattern are merged together by that pattern
+         * @param {Array} models - Array of model objects with name and root properties
+         * @param {Array<string>} patterns - Array of patterns to match in model names (case-insensitive)
+         * @returns {Array} Array of grouped models
+         */
+        function groupModelsByName(models, patterns) {
+            const groups = new Map();
+            const ungrouped = [];
+            
+            models.forEach(model => {
+                const nameLower = model.name.toLowerCase();
+                let matched = false;
+                
+                // Check if model matches any pattern
+                for (const pattern of patterns) {
+                    if (nameLower.includes(pattern)) {
+                        matched = true;
+                        // Use the pattern as the group key
+                        if (!groups.has(pattern)) {
+                            groups.set(pattern, {
+                                name: pattern,
+                                models: []
+                            });
+                        }
+                        groups.get(pattern).models.push(model);
+                        break; // Only match first pattern (models match to first pattern found)
+                    }
+                }
+                
+                if (!matched) {
+                    ungrouped.push(model);
+                }
+            });
+            
+            const result = [];
+            
+            // Add grouped models (one group per pattern)
+            groups.forEach((group, key) => {
+                if (group.models.length > 1) {
+                    // Multiple models - merge them
+                    result.push({
+                        name: key,
+                        models: group.models
+                    });
+                } else {
+                    // Single model - keep as individual
+                    result.push(group.models[0]);
+                }
+            });
+            
+            // Add ungrouped models
+            ungrouped.forEach(model => {
+                result.push(model);
+            });
+            
+            return result;
+        }
+
+        function sanitizeFileName(name) {
+            return name.replace(/[^a-zA-Z0-9_-]/g, '_');
+        }
+
+        function logToConsole(message, type = 'info') {
+            const consoleOutput = document.getElementById('consoleOutput');
+            consoleOutput.classList.add('active');
+            
+            const line = document.createElement('div');
+            line.className = `console-line ${type}`;
+            line.textContent = message;
+            consoleOutput.appendChild(line);
+            
+            // Auto-scroll to bottom
+            consoleOutput.scrollTop = consoleOutput.scrollHeight;
+            
+            // Also log to browser console
+            console.log(`[${type.toUpperCase()}] ${message}`);
+        }
+
+        function showStatus(message, type) {
+            const status = document.getElementById('status');
+            status.textContent = message;
+            status.className = `status ${type}`;
+            logToConsole(message, type);
+        }
+    </script>
+</body>
+</html>
+
